@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live HR/SpO₂ Monitor</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            color: white;
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            font-weight: 300;
+            margin-bottom: 10px;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+
+        .dashboard {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        @media (max-width: 768px) {
+            .dashboard {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 25px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        .control-panel {
+            grid-column: 1 / -1;
+        }
+
+        .controls {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 50px;
+            font-size: 1em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .btn-primary {
+            background: linear-gradient(45deg, #ff6b6b, #ff8e53);
+            color: white;
+            box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4);
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(255, 107, 107, 0.6);
+        }
+
+        .btn-secondary {
+            background: linear-gradient(45deg, #4ecdc4, #44a08d);
+            color: white;
+            box-shadow: 0 4px 15px rgba(78, 205, 196, 0.4);
+        }
+
+        .btn-secondary:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 25px rgba(78, 205, 196, 0.6);
+        }
+
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none !important;
+        }
+
+        .status {
+            text-align: center;
+            padding: 15px;
+            border-radius: 10px;
+            margin: 15px 0;
+            font-weight: 600;
+        }
+
+        .status.idle {
+            background: #e3f2fd;
+            color: #1976d2;
+            border: 2px solid #bbdefb;
+        }
+
+        .status.measuring {
+            background: #fff3e0;
+            color: #f57c00;
+            border: 2px solid #ffcc02;
+            animation: pulse 2s ease-in-out infinite alternate;
+        }
+
+        .status.completed {
+            background: #e8f5e8;
+            color: #388e3c;
+            border: 2px solid #81c784;
+        }
+
+        .status.error {
+            background: #ffebee;
+            color: #d32f2f;
+            border: 2px solid #ef9a9a;
+        }
+
+        @keyframes pulse {
+            from { box-shadow: 0 0 0 0 rgba(245, 124, 0, 0.7); }
+            to { box-shadow: 0 0 0 15px rgba(245, 124, 0, 0); }
+        }
+
+        .vitals-display {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin: 20px 0;
+        }
+
+        .vital-card {
+            text-align: center;
+            padding: 20px;
+            border-radius: 15px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .vital-card.hr {
+            background: linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%);
+        }
+
+        .vital-card.spo2 {
+            background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
+        }
+
+        .vital-value {
+            font-size: 2.5em;
+            font-weight: 700;
+            margin: 10px 0;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .vital-label {
+            font-size: 0.9em;
+            opacity: 0.8;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+            margin-top: 20px;
+        }
+
+        .results-panel {
+            grid-column: 1 / -1;
+        }
+
+        .result-item {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 15px;
+            margin: 10px 0;
+            border-left: 4px solid #667eea;
+        }
+
+        .result-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+
+        .result-stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            gap: 10px;
+            margin-top: 10px;
+        }
+
+        .stat {
+            text-align: center;
+            padding: 10px;
+            background: white;
+            border-radius: 8px;
+        }
+
+        .stat-value {
+            font-size: 1.3em;
+            font-weight: 600;
+            color: #667eea;
+        }
+
+        .stat-label {
+            font-size: 0.8em;
+            color: #666;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .loading {
+            display: none;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .loading.show {
+            display: flex;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 15px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .connection-indicator {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-size: 0.8em;
+            font-weight: 600;
+            z-index: 1000;
+        }
+
+        .connection-indicator.connected {
+            background: #4caf50;
+            color: white;
+        }
+
+        .connection-indicator.disconnected {
+            background: #f44336;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <div class="connection-indicator" id="connectionStatus">Connecting...</div>
+    
+    <div class="container">
+        <div class="header">
+            <h1>Live HR/SpO₂ Monitor</h1>
+            <p>Real-time heart rate and blood oxygen monitoring</p>
+        </div>
+
+        <div class="dashboard">
+            <div class="card control-panel">
+                <h3 style="text-align: center; margin-bottom: 20px;">Session Controls</h3>
+                <div class="controls">
+                    <button class="btn btn-primary" id="startBtn">Start Measurement</button>
+                    <button class="btn btn-secondary" id="loadLogsBtn">Load Recent Sessions</button>
+                </div>
+                <div class="status idle" id="status">Ready to start measurement</div>
+                
+                <div class="vitals-display" id="vitalsDisplay" style="display: none;">
+                    <div class="vital-card hr">
+                        <div class="vital-label">Heart Rate</div>
+                        <div class="vital-value" id="hrValue">--</div>
+                        <div class="vital-label">BPM</div>
+                    </div>
+                    <div class="vital-card spo2">
+                        <div class="vital-label">Blood Oxygen</div>
+                        <div class="vital-value" id="spo2Value">--</div>
+                        <div class="vital-label">%</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Live Data Stream</h3>
+                <div class="chart-container">
+                    <canvas id="liveChart"></canvas>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3>Session Progress</h3>
+                <div id="sessionInfo">
+                    <p>No active session</p>
+                </div>
+                <div class="loading" id="loading">
+                    <div class="spinner"></div>
+                    <span>Processing measurement...</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="dashboard">
+            <div class="card results-panel">
+                <h3>Recent Results</h3>
+                <div id="results"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Configuration - Update these URLs to match your backend
+        const API_BASE = 'http://localhost:8000';  // Update this to your FastAPI server
+        const SOCKET_URL = 'http://localhost:8000'; // Update this to your Socket.IO server
+
+        // Global state
+        let socket = null;
+        let currentSessionId = null;
+        let chart = null;
+        let dataBuffer = [];
+        let maxDataPoints = 50;
+
+        // UI Elements
+        const startBtn = document.getElementById('startBtn');
+        const loadLogsBtn = document.getElementById('loadLogsBtn');
+        const status = document.getElementById('status');
+        const vitalsDisplay = document.getElementById('vitalsDisplay');
+        const hrValue = document.getElementById('hrValue');
+        const spo2Value = document.getElementById('spo2Value');
+        const sessionInfo = document.getElementById('sessionInfo');
+        const loading = document.getElementById('loading');
+        const results = document.getElementById('results');
+        const connectionStatus = document.getElementById('connectionStatus');
+
+        // Initialize Chart
+        function initChart() {
+            const ctx = document.getElementById('liveChart').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Heart Rate (BPM)',
+                        data: [],
+                        borderColor: '#ff6b6b',
+                        backgroundColor: 'rgba(255, 107, 107, 0.1)',
+                        yAxisID: 'y'
+                    }, {
+                        label: 'SpO₂ (%)',
+                        data: [],
+                        borderColor: '#4ecdc4',
+                        backgroundColor: 'rgba(78, 205, 196, 0.1)',
+                        yAxisID: 'y1'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: {
+                        duration: 200
+                    },
+                    scales: {
+                        x: {
+                            display: false
+                        },
+                        y: {
+                            type: 'linear',
+                            display: true,
+                            position: 'left',
+                            min: 40,
+                            max: 120,
+                            title: {
+                                display: true,
+                                text: 'Heart Rate (BPM)'
+                            }
+                        },
+                        y1: {
+                            type: 'linear',
+                            display: true,
+                            position: 'right',
+                            min: 90,
+                            max: 100,
+                            title: {
+                                display: true,
+                                text: 'SpO₂ (%)'
+                            },
+                            grid: {
+                                drawOnChartArea: false,
+                            },
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top'
+                        }
+                    }
+                }
+            });
+        }
+
+        // Socket.IO Setup
+        function connectSocket() {
+            console.log('Attempting to connect to:', SOCKET_URL);
+            socket = io(SOCKET_URL);
+
+            socket.on('connect', () => {
+                console.log('Connected to server');
+                connectionStatus.textContent = 'Connected';
+                connectionStatus.className = 'connection-indicator connected';
+                updateStatus('idle', 'Ready to start measurement');
+            });
+
+            socket.on('disconnect', () => {
+                console.log('Disconnected from server');
+                connectionStatus.textContent = 'Disconnected';
+                connectionStatus.className = 'connection-indicator disconnected';
+                updateStatus('error', 'Disconnected from server');
+            });
+
+            socket.on('connect_error', (error) => {
+                console.error('Connection error:', error);
+                connectionStatus.textContent = 'Connection Failed';
+                connectionStatus.className = 'connection-indicator disconnected';
+                updateStatus('error', 'Failed to connect to server');
+            });
+
+            socket.on('sample', (data) => {
+                console.log('Received sample:', data);
+                updateLiveData(data.data);
+            });
+
+            socket.on('final', (data) => {
+                console.log('Final result:', data);
+                showFinalResult(data.result);
+            });
+
+            socket.on('done', (data) => {
+                console.log('Session completed:', data);
+                resetUI();
+            });
+
+            socket.on('error', (data) => {
+                console.error('Socket error:', data);
+                updateStatus('error', `Error: ${data.message}`);
+                resetUI();
+            });
+
+            socket.on('joined', (data) => {
+                console.log('Joined session:', data);
+            });
+        }
+
+        // Update live data visualization
+        function updateLiveData(sample) {
+            const time = new Date(sample.t * 1000).toLocaleTimeString();
+            
+            // Update vitals display
+            hrValue.textContent = Math.round(sample.hr);
+            spo2Value.textContent = sample.spo2.toFixed(1);
+            
+            // Update chart
+            dataBuffer.push({
+                time: time,
+                hr: sample.hr,
+                spo2: sample.spo2
+            });
+
+            if (dataBuffer.length > maxDataPoints) {
+                dataBuffer.shift();
+            }
+
+            chart.data.labels = dataBuffer.map(d => d.time);
+            chart.data.datasets[0].data = dataBuffer.map(d => d.hr);
+            chart.data.datasets[1].data = dataBuffer.map(d => d.spo2);
+            chart.update('none');
+
+            // Update session info
+            sessionInfo.innerHTML = `
+                <p><strong>Session:</strong> ${currentSessionId}</p>
+                <p><strong>Samples:</strong> ${dataBuffer.length}</p>
+                <p><strong>Latest HR:</strong> ${Math.round(sample.hr)} BPM</p>
+                <p><strong>Latest SpO₂:</strong> ${sample.spo2.toFixed(1)}%</p>
+            `;
+        }
+
+        // Update status display
+        function updateStatus(type, message) {
+            status.className = `status ${type}`;
+            status.textContent = message;
+        }
+
+        // Show final result
+        function showFinalResult(result) {
+            loading.classList.remove('show');
+            
+            const resultHtml = `
+                <div class="result-item">
+                    <div class="result-header">
+                        <h4>Session ${result.session_id.substring(0, 8)}...</h4>
+                        <small>${new Date(result.started_at * 1000).toLocaleString()}</small>
+                    </div>
+                    <div class="result-stats">
+                        <div class="stat">
+                            <div class="stat-value">${result.avg_hr}</div>
+                            <div class="stat-label">Avg HR</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${result.avg_spo2}%</div>
+                            <div class="stat-label">Avg SpO₂</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${result.duration_s}s</div>
+                            <div class="stat-label">Duration</div>
+                        </div>
+                        <div class="stat">
+                            <div class="stat-value">${result.samples}</div>
+                            <div class="stat-label">Samples</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            
+            results.innerHTML = resultHtml + results.innerHTML;
+            updateStatus('completed', 'Measurement completed successfully!');
+        }
+
+        // Reset UI to idle state
+        function resetUI() {
+            startBtn.disabled = false;
+            loadLogsBtn.disabled = false;
+            currentSessionId = null;
+            loading.classList.remove('show');
+            vitalsDisplay.style.display = 'none';
+            dataBuffer = [];
+            chart.data.labels = [];
+            chart.data.datasets[0].data = [];
+            chart.data.datasets[1].data = [];
+            chart.update();
+            sessionInfo.innerHTML = '<p>No active session</p>';
+        }
+
+        // Start measurement
+        async function startMeasurement() {
+            try {
+                // Check if socket is connected
+                if (!socket || !socket.connected) {
+                    updateStatus('error', 'Not connected to server. Please refresh the page.');
+                    return;
+                }
+
+                startBtn.disabled = true;
+                loadLogsBtn.disabled = true;
+                updateStatus('measuring', 'Starting measurement...');
+                loading.classList.add('show');
+                vitalsDisplay.style.display = 'grid';
+
+                const response = await fetch(`${API_BASE}/measure/start`, {
+                    method: 'POST'
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const data = await response.json();
+                currentSessionId = data.session_id;
+                
+                // Join the session room
+                socket.emit('join', { session_id: currentSessionId });
+                
+                updateStatus('measuring', `Measuring... (Session: ${currentSessionId.substring(0, 8)}...)`);
+
+            } catch (error) {
+                console.error('Error starting measurement:', error);
+                updateStatus('error', `Failed to start measurement: ${error.message}`);
+                resetUI();
+            }
+        }
+
+        // Load recent logs
+        async function loadRecentLogs() {
+            try {
+                loadLogsBtn.disabled = true;
+                const response = await fetch(`${API_BASE}/measure/logs?limit=10`);
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const logs = await response.json();
+                
+                results.innerHTML = logs.map(log => `
+                    <div class="result-item">
+                        <div class="result-header">
+                            <h4>Session ${log.session_id.substring(0, 8)}...</h4>
+                            <small>${new Date(log.started_at * 1000).toLocaleString()}</small>
+                        </div>
+                        <div class="result-stats">
+                            <div class="stat">
+                                <div class="stat-value">${log.avg_hr}</div>
+                                <div class="stat-label">Avg HR</div>
+                            </div>
+                            <div class="stat">
+                                <div class="stat-value">${log.avg_spo2}%</div>
+                                <div class="stat-label">Avg SpO₂</div>
+                            </div>
+                            <div class="stat">
+                                <div class="stat-value">${log.duration_s}s</div>
+                                <div class="stat-label">Duration</div>
+                            </div>
+                            <div class="stat">
+                                <div class="stat-value">${log.samples}</div>
+                                <div class="stat-label">Samples</div>
+                            </div>
+                        </div>
+                    </div>
+                `).join('');
+
+            } catch (error) {
+                console.error('Error loading logs:', error);
+                updateStatus('error', `Failed to load logs: ${error.message}`);
+            } finally {
+                loadLogsBtn.disabled = false;
+            }
+        }
+
+        // Event listeners
+        startBtn.addEventListener('click', startMeasurement);
+        loadLogsBtn.addEventListener('click', loadRecentLogs);
+
+        // Initialize application
+        document.addEventListener('DOMContentLoaded', () => {
+            updateStatus('idle', 'Connecting to server...');
+            initChart();
+            connectSocket();
+            
+            // Wait a bit for connection, then load initial data
+            setTimeout(() => {
+                if (socket && socket.connected) {
+                    loadRecentLogs();
+                }
+            }, 1000);
+        });
+    </script>
+</body>
+</html>
